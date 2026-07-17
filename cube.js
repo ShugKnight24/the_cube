@@ -26,6 +26,7 @@ class RubiksCube {
     // Track the color state of each face position
     this.faceState = this.createInitialFaceState();
 
+    this.cubies = [];
     this.isAnimating = false;
     this.moveQueue = [];
     this.moveHistory = [];
