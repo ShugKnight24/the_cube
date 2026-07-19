@@ -786,11 +786,10 @@ class RubiksCube {
     const angle = (Math.PI / 2) * rotDir;
 
     const rotationGroup = new THREE.Group();
-    this.scene.add(rotationGroup);
+    this.cubeGroup.add(rotationGroup);
 
     cubies.forEach((cubie) => {
-      this.cubeGroup.remove(cubie);
-      rotationGroup.add(cubie);
+      rotationGroup.attach(cubie);
     });
 
     const duration = this.options.rotationSpeed;
@@ -814,24 +813,18 @@ class RubiksCube {
     });
 
     cubies.forEach((cubie) => {
-      cubie.updateMatrixWorld();
-      const worldPos = new THREE.Vector3();
-      cubie.getWorldPosition(worldPos);
+      this.cubeGroup.attach(cubie);
 
+      const localPos = cubie.position;
       const size = this.options.cubeSize + this.options.gap;
       cubie.userData.currentPosition = {
-        x: Math.round(worldPos.x / size),
-        y: Math.round(worldPos.y / size),
-        z: Math.round(worldPos.z / size),
+        x: Math.round(localPos.x / size),
+        y: Math.round(localPos.y / size),
+        z: Math.round(localPos.z / size),
       };
-
-      rotationGroup.remove(cubie);
-      cubie.position.copy(worldPos);
-      cubie.rotation.setFromRotationMatrix(cubie.matrixWorld);
-      this.cubeGroup.add(cubie);
     });
 
-    this.scene.remove(rotationGroup);
+    this.cubeGroup.remove(rotationGroup);
     this.updateFaceState(face, direction);
 
     if (recordHistory) {
@@ -1209,12 +1202,14 @@ document.addEventListener("DOMContentLoaded", () => {
   let heroCube = null;
   if (heroContainer) {
     heroCube = new HeroCube(heroContainer);
+    window.heroCube = heroCube;
   }
 
   const cubeContainer = document.getElementById("cube-container");
   let mainCube = null;
   if (cubeContainer) {
     mainCube = new RubiksCube(cubeContainer);
+    window.mainCube = mainCube;
   }
 
   document.getElementById("scramble-btn")?.addEventListener("click", () => {

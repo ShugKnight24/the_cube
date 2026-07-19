@@ -389,9 +389,11 @@ body {
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 1rem;
   cursor: pointer;
   transition: background var(--transition-fast);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .face-btn:hover {
@@ -614,12 +616,13 @@ body {
   border-radius: 50%;
   background: var(--accent-gradient);
   color: white;
-  font-size: 1.25rem;
-  font-weight: 600;
   cursor: pointer;
   box-shadow: var(--shadow-md);
   transition: all var(--transition-fast);
   z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .help-button:hover {
@@ -774,7 +777,7 @@ body {
 }
 
 .preview-pip {
-  position: absolute;
+  position: fixed;
   bottom: 2rem;
   left: 2rem;
   width: 250px;
