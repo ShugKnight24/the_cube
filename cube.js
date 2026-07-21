@@ -832,6 +832,14 @@ class RubiksCube {
       this.moveHistory.push({ face, direction, notation });
       this.moveCount++;
       this.redoQueue = [];
+
+      // Record for Ghost Mode PB saving
+      if (this.hasBeenScrambled) {
+        if (!this.solveRecord) this.solveRecord = [];
+        const elapsed = this.startTime ? (Date.now() - this.startTime) : 0;
+        this.solveRecord.push({ face, direction, elapsed });
+      }
+
       this.updateUI();
 
       if (this.moveCount === 1 && !this.timerInterval) {
@@ -872,6 +880,11 @@ class RubiksCube {
   onSolved() {
     this.stopTimer();
     this.showCelebration();
+    
+    if (this.hasBeenScrambled && window.onMainCubeSolved) {
+      const elapsedMs = this.startTime ? (Date.now() - this.startTime) : 0;
+      window.onMainCubeSolved(elapsedMs / 1000, this.scrambleMoves, this.solveRecord || []);
+    }
   }
 
   showCelebration() {
@@ -936,18 +949,22 @@ class RubiksCube {
     this.reset();
 
     const faces = ["R", "L", "U", "D", "F", "B"];
-    const scrambleSequence = [];
-    let lastFace = "";
+    let scrambleSequence = [];
+    
+    if (window.nextScrambleOverride) {
+      scrambleSequence = window.nextScrambleOverride;
+    } else {
+      let lastFace = "";
+      for (let i = 0; i < moves; i++) {
+        let face;
+        do {
+          face = faces[Math.floor(Math.random() * faces.length)];
+        } while (face === lastFace);
 
-    for (let i = 0; i < moves; i++) {
-      let face;
-      do {
-        face = faces[Math.floor(Math.random() * faces.length)];
-      } while (face === lastFace);
-
-      const direction = Math.random() > 0.5 ? 1 : -1;
-      scrambleSequence.push({ face, direction });
-      lastFace = face;
+        const direction = Math.random() > 0.5 ? 1 : -1;
+        scrambleSequence.push({ face, direction });
+        lastFace = face;
+      }
     }
 
     const originalSpeed = this.options.rotationSpeed;
@@ -963,7 +980,13 @@ class RubiksCube {
     this.moveCount = 0;
     this.isSolved = false;
     this.hasBeenScrambled = true;
+    this.solveRecord = [];
     this.updateUI();
+    
+    if (window.onGhostScrambleComplete) {
+      window.onGhostScrambleComplete();
+    }
+    
     this.startTimer();
   }
 
@@ -1090,8 +1113,38 @@ class RubiksCube {
       timeline.disabled = totalMoves === 0;
     }
     
+    this.updateOptimalSolveCount();
+    
     if (window.dispatchEvent) {
       window.dispatchEvent(new CustomEvent('cubeStateChanged'));
+    }
+  }
+
+  updateOptimalSolveCount() {
+    const el = document.getElementById("optimal-solve-count");
+    if (!el || !this.options.enableUI) return;
+    
+    if (this.checkSolved()) {
+      el.textContent = "Solved";
+      return;
+    }
+    
+    if (typeof Cube !== 'undefined') {
+      try {
+        const stateStr = ['U', 'R', 'F', 'D', 'L', 'B'].map(f => this.faceState[f].join('')).join('');
+        const cube = Cube.fromString(stateStr);
+        const solution = cube.solve();
+        if (solution) {
+          const count = solution.trim().split(/\s+/).filter(Boolean).length;
+          el.textContent = `${count} moves`;
+        } else {
+          el.textContent = "-";
+        }
+      } catch (e) {
+        el.textContent = "error";
+      }
+    } else {
+      el.textContent = "Loading...";
     }
   }
 
@@ -1335,10 +1388,12 @@ document.addEventListener("DOMContentLoaded", () => {
   let previewCube = null;
   document.getElementById("preview-btn")?.addEventListener("click", () => {
     pip?.classList.toggle("hidden");
-    if (!pip?.classList.contains("hidden") && !previewCube) {
-      previewCube = new RubiksCube(document.getElementById("preview-canvas-container"), { 
-        enableUI: false, rotationSpeed: 0, gap: 0.05 
-      });
+    if (!pip?.classList.contains("hidden")) {
+      if (!previewCube) {
+        previewCube = new RubiksCube(document.getElementById("preview-canvas-container"), { 
+          enableUI: false, rotationSpeed: 0, gap: 0.05 
+        });
+      }
       syncPreviewCube();
     }
   });
@@ -1381,4 +1436,242 @@ document.addEventListener("DOMContentLoaded", () => {
       if (isDouble) await previewCube.executeMove(face, dir, false);
     }
   }
+
+  // Preview PAD & Actions
+  document.querySelectorAll(".preview-pad-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById("preview-input");
+      if (input) {
+        const move = btn.dataset.move;
+        const currentVal = input.value.trim();
+        input.value = currentVal ? `${currentVal} ${move}` : move;
+        syncPreviewCube();
+      }
+    });
+  });
+
+  document.getElementById("preview-clear-btn")?.addEventListener("click", () => {
+    const input = document.getElementById("preview-input");
+    if (input) {
+      input.value = "";
+      syncPreviewCube();
+    }
+  });
+
+  let isPlayingPreview = false;
+  document.getElementById("preview-play-btn")?.addEventListener("click", async () => {
+    if (!previewCube || !mainCube || isPlayingPreview) return;
+    isPlayingPreview = true;
+    const playBtn = document.getElementById("preview-play-btn");
+    if (playBtn) playBtn.disabled = true;
+
+    // Reset preview cube to match main cube's current state
+    previewCube.reset();
+    previewCube.setSpeed(0);
+    const allMoves = [...mainCube.scrambleMoves, ...mainCube.moveHistory];
+    for (let m of allMoves) {
+      await previewCube.executeMove(m.face, m.direction, false);
+    }
+
+    // Play preview moves
+    const val = document.getElementById("preview-input")?.value.toUpperCase() || "";
+    const moves = val.split(" ").filter(m => m.trim().length > 0);
+    previewCube.setSpeed(250);
+    for (let move of moves) {
+      const face = move[0];
+      const faces = ["U","D","F","B","L","R"];
+      if (!faces.includes(face)) continue;
+      const dir = move.includes("'") ? -1 : 1;
+      const isDouble = move.includes("2");
+      await previewCube.executeMove(face, dir, false);
+      if (isDouble) await previewCube.executeMove(face, dir, false);
+    }
+
+    isPlayingPreview = false;
+    if (playBtn) playBtn.disabled = false;
+  });
+
+  document.getElementById("preview-apply-btn")?.addEventListener("click", async () => {
+    if (!previewCube || !mainCube || isPlayingPreview) return;
+    const input = document.getElementById("preview-input");
+    const val = input?.value.toUpperCase() || "";
+    const moves = val.split(" ").filter(m => m.trim().length > 0);
+    if (moves.length === 0) return;
+
+    if (input) input.value = "";
+    pip?.classList.add("hidden");
+
+    for (let move of moves) {
+      const face = move[0];
+      const faces = ["U","D","F","B","L","R"];
+      if (!faces.includes(face)) continue;
+      const dir = move.includes("'") ? -1 : 1;
+      const isDouble = move.includes("2");
+      await mainCube.executeMove(face, dir, true);
+      if (isDouble) await mainCube.executeMove(face, dir, true);
+    }
+  });
+
+  // Ghost Mode Logic
+  const ghostPip = document.getElementById("ghost-pip");
+  let ghostCube = null;
+  let currentGhostData = null;
+  let isGhostPlaybackActive = false;
+  let ghostMoveIndex = 0;
+
+  const defaultGhostData = {
+    time: 6.0,
+    scramble: [
+      { face: "R", direction: 1 },
+      { face: "U", direction: 1 },
+      { face: "F", direction: 1 }
+    ],
+    solve: [
+      { face: "F", direction: -1, elapsed: 1500 },
+      { face: "U", direction: -1, elapsed: 3500 },
+      { face: "R", direction: -1, elapsed: 5500 }
+    ]
+  };
+
+  function loadGhostData() {
+    const saved = localStorage.getItem("rubiks_cube_pb");
+    if (saved) {
+      try {
+        currentGhostData = JSON.parse(saved);
+        document.getElementById("ghost-pb-val").textContent = `${currentGhostData.time.toFixed(1)}s`;
+      } catch (e) {
+        console.warn("Error parsing PB from storage, using default", e);
+        currentGhostData = defaultGhostData;
+        document.getElementById("ghost-pb-val").textContent = "6.0s (Def)";
+      }
+    } else {
+      currentGhostData = defaultGhostData;
+      document.getElementById("ghost-pb-val").textContent = "6.0s (Def)";
+    }
+  }
+
+  function syncGhostScramble() {
+    if (!ghostCube || !currentGhostData) return;
+    ghostCube.reset();
+    ghostCube.setSpeed(0);
+    for (let m of currentGhostData.scramble) {
+      ghostCube.executeMove(m.face, m.direction, false);
+    }
+  }
+
+  document.getElementById("ghost-btn")?.addEventListener("click", () => {
+    ghostPip?.classList.toggle("hidden");
+    const active = !ghostPip?.classList.contains("hidden");
+    if (active) {
+      if (!ghostCube) {
+        ghostCube = new RubiksCube(document.getElementById("ghost-canvas-container"), {
+          enableUI: false, rotationSpeed: 200, gap: 0.05
+        });
+      }
+      loadGhostData();
+      syncGhostScramble();
+      window.nextScrambleOverride = currentGhostData.scramble;
+    } else {
+      window.nextScrambleOverride = null;
+      isGhostPlaybackActive = false;
+    }
+  });
+
+  document.getElementById("ghost-close")?.addEventListener("click", () => {
+    ghostPip?.classList.add("hidden");
+    window.nextScrambleOverride = null;
+    isGhostPlaybackActive = false;
+  });
+
+  window.onGhostScrambleComplete = function() {
+    if (ghostPip?.classList.contains("hidden") || !ghostCube) return;
+    isGhostPlaybackActive = false;
+    ghostMoveIndex = 0;
+    syncGhostScramble();
+
+    // Reset HUD display
+    document.getElementById("ghost-time-delta").textContent = "--";
+    document.getElementById("ghost-time-delta").style.color = "";
+    document.getElementById("ghost-move-delta").textContent = "--";
+    document.getElementById("ghost-move-delta").style.color = "";
+  };
+
+  window.onMainTimerTick = function(elapsedMs) {
+    if (ghostPip?.classList.contains("hidden") || !ghostCube || !currentGhostData) return;
+
+    // Start playback on first move of play phase
+    if (!isGhostPlaybackActive && mainCube && mainCube.moveCount > 0) {
+      isGhostPlaybackActive = true;
+      ghostMoveIndex = 0;
+      ghostCube.setSpeed(200);
+    }
+
+    if (isGhostPlaybackActive) {
+      // Execute ghost moves when due
+      while (ghostMoveIndex < currentGhostData.solve.length && currentGhostData.solve[ghostMoveIndex].elapsed <= elapsedMs) {
+        const move = currentGhostData.solve[ghostMoveIndex];
+        ghostCube.executeMove(move.face, move.direction, false);
+        ghostMoveIndex++;
+      }
+
+      // 1. Move Delta
+      const userMoves = mainCube.moveHistory.length;
+      const ghostMoves = ghostMoveIndex;
+      const moveDelta = userMoves - ghostMoves;
+      const mDeltaEl = document.getElementById("ghost-move-delta");
+      if (mDeltaEl) {
+        mDeltaEl.textContent = moveDelta > 0 ? `+${moveDelta}` : `${moveDelta}`;
+        mDeltaEl.style.color = moveDelta > 0 ? "#f44336" : moveDelta < 0 ? "#4caf50" : "#a0a0b0";
+      }
+
+      // 2. Time Delta
+      const tDeltaEl = document.getElementById("ghost-time-delta");
+      if (tDeltaEl && userMoves > 0) {
+        const targetGhostMove = currentGhostData.solve[Math.min(userMoves - 1, currentGhostData.solve.length - 1)];
+        if (targetGhostMove) {
+          const deltaSec = ((elapsedMs - targetGhostMove.elapsed) / 1000).toFixed(1);
+          tDeltaEl.textContent = deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`;
+          tDeltaEl.style.color = deltaSec > 0 ? "#f44336" : "#4caf50";
+        }
+      }
+    }
+  };
+
+  window.onMainCubeSolved = function(timeSeconds, scrambleMoves, solveRecord) {
+    isGhostPlaybackActive = false;
+    
+    // Check if new PB
+    const existing = localStorage.getItem("rubiks_cube_pb");
+    let isNewPB = true;
+    if (existing) {
+      try {
+        const pb = JSON.parse(existing);
+        if (timeSeconds >= pb.time) {
+          isNewPB = false;
+        }
+      } catch (e) {}
+    }
+
+    if (isNewPB) {
+      localStorage.setItem("rubiks_cube_pb", JSON.stringify({
+        time: timeSeconds,
+        scramble: scrambleMoves,
+        solve: solveRecord
+      }));
+      
+      // Update HUD
+      document.getElementById("ghost-pb-val").textContent = `${timeSeconds.toFixed(1)}s`;
+      
+      // Show mini banner or log
+      console.log("New PB Saved:", timeSeconds);
+      
+      // Show message in celebration dialog if present
+      setTimeout(() => {
+        const title = document.querySelector(".solved-celebration h2");
+        if (title) {
+          title.innerHTML = "New Personal Best! 🎉";
+        }
+      }, 600);
+    }
+  };
 });
